@@ -5,6 +5,7 @@ CREATE TABLE purchase_requests (
   unit TEXT NOT NULL,
   budget_cents INTEGER NOT NULL CHECK (budget_cents >= 0),
   required_date TEXT NOT NULL,
+  quote_deadline TEXT NOT NULL,
   requester TEXT NOT NULL,
   note TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL CHECK (status IN ('quoting', 'ordered')),
@@ -47,9 +48,9 @@ CREATE INDEX idx_purchase_orders_request_id ON purchase_orders(request_id);
 CREATE INDEX idx_purchase_orders_created_at ON purchase_orders(created_at);
 
 INSERT INTO purchase_requests (
-  id, item_name, quantity, unit, budget_cents, required_date, requester, note, status, created_at, updated_at
+  id, item_name, quantity, unit, budget_cents, required_date, quote_deadline, requester, note, status, created_at, updated_at
 ) VALUES (
-  'req-seed-001', 'Industrial Tablets', 24, 'pcs', 960000, '2026-07-15', 'Ops Team',
+  'req-seed-001', 'Industrial Tablets', 24, 'pcs', 960000, '2026-07-15', '2026-06-27', 'Ops Team',
   'Rugged tablets for warehouse receiving stations.', 'quoting', '2026-06-20T09:00:00Z', '2026-06-20T09:00:00Z'
 );
 

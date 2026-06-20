@@ -20,17 +20,20 @@ import (
 const listenAddr = "127.0.0.1:8331"
 
 type PurchaseRequest struct {
-	ID           string `json:"id"`
-	ItemName     string `json:"itemName"`
-	Quantity     int    `json:"quantity"`
-	Unit         string `json:"unit"`
-	BudgetCents  int    `json:"budgetCents"`
-	RequiredDate string `json:"requiredDate"`
-	Requester    string `json:"requester"`
-	Note         string `json:"note"`
-	Status       string `json:"status"`
-	CreatedAt    string `json:"createdAt"`
-	UpdatedAt    string `json:"updatedAt"`
+	ID             string `json:"id"`
+	ItemName       string `json:"itemName"`
+	Quantity       int    `json:"quantity"`
+	Unit           string `json:"unit"`
+	BudgetCents    int    `json:"budgetCents"`
+	RequiredDate   string `json:"requiredDate"`
+	QuoteDeadline  string `json:"quoteDeadline"`
+	Requester      string `json:"requester"`
+	Note           string `json:"note"`
+	Status         string `json:"status"`
+	CreatedAt      string `json:"createdAt"`
+	UpdatedAt      string `json:"updatedAt"`
+	DeadlineStatus string `json:"deadlineStatus"`
+	IsQuoteLocked  bool   `json:"isQuoteLocked"`
 }
 
 type SupplierQuote struct {
@@ -208,16 +211,28 @@ func (a *App) createQuote(w http.ResponseWriter, r *http.Request, requestID stri
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := time.Now().UTC()
 	input.ID = "quote-" + randomID()
 	input.RequestID = requestID
-	input.CreatedAt = now
+	input.CreatedAt = now.Format(time.RFC3339)
 
 	a.mu.Lock()
-	if a.findRequestLocked(requestID) == nil {
+	req := a.findRequestLocked(requestID)
+	if req == nil {
 		a.mu.Unlock()
 		writeError(w, http.StatusNotFound, "request not found")
 		return
+	}
+	if req.QuoteDeadline != "" {
+		deadline, err := time.Parse("2006-01-02", req.QuoteDeadline)
+		if err == nil {
+			deadlineEnd := deadline.Add(24*time.Hour - time.Second)
+			if now.After(deadlineEnd) {
+				a.mu.Unlock()
+				writeError(w, http.StatusBadRequest, fmt.Sprintf("报价截止日期已过 (%s)，不再接受新报价", req.QuoteDeadline))
+				return
+			}
+		}
 	}
 	a.data.Quotes = append(a.data.Quotes, input)
 	err := a.saveLocked()
@@ -304,6 +319,32 @@ func (a *App) snapshotLocked() StoreData {
 		Quotes:   append([]SupplierQuote(nil), a.data.Quotes...),
 		Orders:   append([]PurchaseOrder(nil), a.data.Orders...),
 	}
+	now := time.Now().UTC()
+	for i := range result.Requests {
+		req := &result.Requests[i]
+		if req.QuoteDeadline != "" {
+			deadline, err := time.Parse("2006-01-02", req.QuoteDeadline)
+			if err == nil {
+				deadlineEnd := deadline.Add(24*time.Hour - time.Second)
+				if now.After(deadlineEnd) {
+					req.DeadlineStatus = "expired"
+					req.IsQuoteLocked = true
+				} else {
+					daysLeft := int(time.Until(deadlineEnd).Hours() / 24)
+					if daysLeft <= 2 {
+						req.DeadlineStatus = "urgent"
+						req.IsQuoteLocked = false
+					} else {
+						req.DeadlineStatus = "active"
+						req.IsQuoteLocked = false
+					}
+				}
+			}
+		} else {
+			req.DeadlineStatus = "active"
+			req.IsQuoteLocked = false
+		}
+	}
 	sort.Slice(result.Requests, func(i, j int) bool {
 		return result.Requests[i].CreatedAt > result.Requests[j].CreatedAt
 	})
@@ -382,6 +423,16 @@ func validateRequest(req PurchaseRequest) error {
 	if strings.TrimSpace(req.RequiredDate) == "" {
 		return errors.New("requiredDate is required")
 	}
+	if strings.TrimSpace(req.QuoteDeadline) == "" {
+		return errors.New("quoteDeadline is required")
+	}
+	deadline, err := time.Parse("2006-01-02", req.QuoteDeadline)
+	if err != nil {
+		return errors.New("quoteDeadline must be a valid date (YYYY-MM-DD)")
+	}
+	if deadline.Before(time.Now().UTC().Truncate(24 * time.Hour)) {
+		return errors.New("quoteDeadline must not be in the past")
+	}
 	if strings.TrimSpace(req.Requester) == "" {
 		return errors.New("requester is required")
 	}
@@ -413,17 +464,18 @@ func validateQuote(quote SupplierQuote) error {
 func seedData() StoreData {
 	now := time.Now().UTC()
 	req := PurchaseRequest{
-		ID:           "req-seed-001",
-		ItemName:     "Industrial Tablets",
-		Quantity:     24,
-		Unit:         "pcs",
-		BudgetCents:  960000,
-		RequiredDate: now.AddDate(0, 0, 25).Format("2006-01-02"),
-		Requester:    "Ops Team",
-		Note:         "Rugged tablets for warehouse receiving stations.",
-		Status:       "quoting",
-		CreatedAt:    now.Add(-2 * time.Hour).Format(time.RFC3339),
-		UpdatedAt:    now.Add(-2 * time.Hour).Format(time.RFC3339),
+		ID:            "req-seed-001",
+		ItemName:      "Industrial Tablets",
+		Quantity:      24,
+		Unit:          "pcs",
+		BudgetCents:   960000,
+		RequiredDate:  now.AddDate(0, 0, 25).Format("2006-01-02"),
+		QuoteDeadline: now.AddDate(0, 0, 5).Format("2006-01-02"),
+		Requester:     "Ops Team",
+		Note:          "Rugged tablets for warehouse receiving stations.",
+		Status:        "quoting",
+		CreatedAt:     now.Add(-2 * time.Hour).Format(time.RFC3339),
+		UpdatedAt:     now.Add(-2 * time.Hour).Format(time.RFC3339),
 	}
 	return StoreData{
 		Requests: []PurchaseRequest{req},

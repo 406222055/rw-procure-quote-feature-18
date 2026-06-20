@@ -16,6 +16,11 @@ document.addEventListener('DOMContentLoaded', () => {
   requiredDate.setDate(requiredDate.getDate() + 21);
   $('#request-form').requiredDate.value = requiredDate.toISOString().slice(0, 10);
 
+  const quoteDeadline = new Date();
+  quoteDeadline.setDate(quoteDeadline.getDate() + 7);
+  $('#request-form').quoteDeadline.value = quoteDeadline.toISOString().slice(0, 10);
+  $('#request-form').quoteDeadline.min = new Date().toISOString().slice(0, 10);
+
   const validUntil = new Date();
   validUntil.setDate(validUntil.getDate() + 10);
   $('#quote-form').validUntil.value = validUntil.toISOString().slice(0, 10);
@@ -49,6 +54,7 @@ async function createRequest(event) {
     unit: form.unit.value.trim(),
     budgetCents: toCents(form.budget.value),
     requiredDate: form.requiredDate.value,
+    quoteDeadline: form.quoteDeadline.value,
     requester: form.requester.value.trim(),
     note: form.note.value.trim(),
   };
@@ -58,6 +64,13 @@ async function createRequest(event) {
   });
   applyState(data);
   form.reset();
+  const requiredDate = new Date();
+  requiredDate.setDate(requiredDate.getDate() + 21);
+  form.requiredDate.value = requiredDate.toISOString().slice(0, 10);
+  const quoteDeadline = new Date();
+  quoteDeadline.setDate(quoteDeadline.getDate() + 7);
+  form.quoteDeadline.value = quoteDeadline.toISOString().slice(0, 10);
+  form.quoteDeadline.min = new Date().toISOString().slice(0, 10);
   toast('询价单已创建');
 }
 
@@ -134,9 +147,9 @@ function metric(label, value) {
 }
 
 function renderSelects() {
-  const quoting = state.requests.filter((item) => item.status === 'quoting');
+  const quoting = state.requests.filter((item) => item.status === 'quoting' && !item.isQuoteLocked);
   $('#quote-request-select').innerHTML = quoting.length
-    ? quoting.map((request) => `<option value="${request.id}">${escapeHTML(request.itemName)} · ${request.quantity}${escapeHTML(request.unit)}</option>`).join('')
+    ? quoting.map((request) => `<option value="${request.id}">${escapeHTML(request.itemName)} · ${request.quantity}${escapeHTML(request.unit)} · 截止 ${escapeHTML(request.quoteDeadline || '无')}</option>`).join('')
     : '<option value="">暂无可报价询价单</option>';
 }
 
@@ -156,9 +169,13 @@ function renderRequests() {
 function renderRequestCard(request) {
   const quotes = state.quotes.filter((quote) => quote.requestId === request.id);
   const order = state.orders.find((item) => item.requestId === request.id);
+  const deadlineBadge = renderDeadlineBadge(request);
   const statusBadge = order
     ? `<span class="badge done">已下单 ${escapeHTML(order.orderNo)}</span>`
     : '<span class="badge warn">报价中</span>';
+  const lockNotice = request.isQuoteLocked && !order
+    ? `<div class="lock-notice"><span class="badge danger">报价截止</span> 报价窗口已关闭，当前报价集合已锁定。</div>`
+    : '';
   return `
     <article class="request-card">
       <div class="request-head">
@@ -169,14 +186,28 @@ function renderRequestCard(request) {
             <span class="badge">预算 ${formatCents(request.budgetCents)}</span>
             <span class="badge">需求 ${escapeHTML(request.requiredDate)}</span>
             <span class="badge">申请 ${escapeHTML(request.requester)}</span>
+            ${deadlineBadge}
             ${statusBadge}
           </div>
         </div>
         <div>${quotes.length} 家报价</div>
       </div>
+      ${lockNotice}
       ${quotes.length ? renderQuoteTable(request, quotes, order) : '<div class="empty">尚未录入供应商报价。</div>'}
     </article>
   `;
+}
+
+function renderDeadlineBadge(request) {
+  if (!request.quoteDeadline) return '';
+  const label = `截止 ${escapeHTML(request.quoteDeadline)}`;
+  if (request.deadlineStatus === 'expired') {
+    return `<span class="badge danger">${label}</span>`;
+  }
+  if (request.deadlineStatus === 'urgent') {
+    return `<span class="badge urgent">${label}</span>`;
+  }
+  return `<span class="badge">${label}</span>`;
 }
 
 function renderQuoteTable(request, quotes, order) {
